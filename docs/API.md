@@ -1,8 +1,8 @@
 # 둘이서 API 초안 (MVP v0.1)
 
-> 기준 문서: 둘이서 PRD v0.23 (`docs/PRD.md`)
+> 기준 문서: 둘이서 PRD v0.24 (`docs/PRD.md`)
 > 함께 보는 문서: `ERD.md` (테이블 정의), `ERD.png` (한눈에 보기)
-> 작성일: 2026-10-17 (갱신: 2026-11-28, 기준 PRD v0.23)
+> 작성일: 2026-10-17 (갱신: 2026-12-12, 기준 PRD v0.24)
 
 이 문서는 둘이서 서버 API의 범위, 권한, 처리 흐름을 정한다. 인증·내 정보 API와 공간·커플 API, 일정 API, 운영(공지 팝업·업데이트 규칙) API의 요청·응답 모양은 3.1, 3.2, 3.3, 3.7에 정했고, 그 밖의 요청·응답 상세 스키마는 서버 코드의 OpenAPI(springdoc) 문서를 단일 기준으로 삼는다. PRD의 ID(FR, D, NFR, Q)와 ERD의 `DB-` 결정을 그대로 참조하며, PRD와 충돌하면 PRD가 우선이다.
 
@@ -23,9 +23,11 @@
   | 헤더 | 값 | 예 |
   | --- | --- | --- |
   | `X-Platform` | `ANDROID` \| `IOS` | `ANDROID` |
-  | `X-App-Version` | versionName | `1.0.0` |
-  | `X-App-Build` | versionCode (0~2147483647 정수) | `10` |
-  | `X-OS-Version` | Android API 레벨 (정수) | `34` |
+  | `X-App-Version` | Android versionName, iOS `CFBundleShortVersionString` | `1.0.0` |
+  | `X-App-Build` | Android versionCode, iOS `CFBundleVersion` (0~2147483647 정수) | `10` |
+  | `X-OS-Version` | Android API 레벨, iOS 메이저 버전 (정수) | `34`, `17` |
+
+  iOS 앱의 값은 PRD D-194다(v0.24). iOS의 `X-OS-Version`은 17.4.1이면 `17`처럼 메이저 버전만 보내고, `CFBundleVersion`은 정수만 쓴다. 서버의 판단(R-20)은 플랫폼과 상관없이 같다.
 - JSON 필드는 camelCase, 날짜는 `YYYY-MM-DD`, 일시는 ISO 8601 UTC (`2026-10-17T06:30:00Z`). **일시 형식 (v0.12)**: 요청은 `YYYY-MM-DDTHH:MM:SSZ`만 받고 그 밖의 형식은 400 `VALIDATION_FAILED`(해당 필드, `INVALID`)다. 응답은 항상 초 단위 `Z`로 쓴다
 - **날짜 범위는 1950-01-01 ~ 2050-12-31이다 (PRD D-74, R-15).** 일정, 직접 기념일을 만들거나 고칠 때(쓰기) 이 밖의 날짜가 있으면 400 `DATE_OUT_OF_RANGE`다. 날짜 범위 조회(`GET /events`, `/anniversaries`)는 다르다. 월 달력이 앞뒤 달 날짜도 그리므로 1950년 1월이나 2050년 12월에서는 `from`·`to`가 범위 밖으로 나간다. 이때 오류 없이 범위 안으로 잘라서 조회한다(R-15). 처음 만난 날은 1950-01-01보다 앞일 때만 이 코드이고, 오늘보다 뒤(2050년 이후 포함)면 `VALIDATION_FAILED`다. 서비스에서 검사하고 DB CHECK는 두지 않는다 (ERD DB-13)
 - access 토큰 1시간, refresh 토큰은 회원 30일·게스트 365일, 사용할 때마다 교체 (PRD D-73, NFR-SEC-01, ERD DB-02). 로그인이 만료된 기기에는 푸시를 보내지 않는다 (R-16, 7장). 교체는 같은 세션 행의 토큰 해시와 만료를 갱신하는 것이라 `sid`는 로그인부터 로그아웃까지 바뀌지 않는다. 이전 refresh 토큰을 다시 보내면 401 `SESSION_INVALID`다
@@ -151,7 +153,7 @@ R-01~R-18은 활성 공간·작성자 같은 사용자 권한 규칙이고, R-19
 | DELETE | /me/profile-image | 본문 없음 → 204 (멱등: 사진이 없어도 204) | 프로필 사진 삭제. 성공하면 커플 공간일 때 상대에게 SYNC `SPACE`/`UPDATED`를 보낸다 (6장) | 로그인 | FR-AUTH-07.AC5 |
 | GET | /users/{id}/profile-image | → 200 `image/jpeg` (직접 스트리밍) | 프로필 사진 조회. R-11을 요청마다 검사한다. 사진이 없는 경우와 권한이 없는 경우는 둘 다 404 `NOT_FOUND`다. 응답 헤더 `Cache-Control: private, max-age=31536000, immutable`. 앱은 `profileImageVersion`을 `?v=<version>` 캐시 키로 쓴다 | R-11 | FR-AUTH-07, NFR-FILE-01 |
 | DELETE | /me | 본문 없음 → 204 | 탈퇴. Kakao 회원이면 서버가 Kakao 앱 연결도 끊는다 (4.6, FR-AUTH-06.AC3). **앱 동작 (D-86)**: `POST /auth/logout`과 같다. 오프라인이면 부르지 않고 "인터넷 연결이 필요해요", `SESSION_REPLACED`·`SESSION_INVALID`면 로컬을 지우고 SCR-START-01, 그 밖의 오류는 공통 오류 안내(D-88)를 보여주고 로그인 상태 그대로 둔다. 204를 받으면 로컬 데이터와 소셜 SDK 상태를 지우고 SCR-START-01로 이동한다 | 로그인 | FR-AUTH-06, FR-AUTH-06.AC5, D-86 |
-| PUT | /me/devices | `{fcmToken: string(최대 255), platform?: "ANDROID" \| "IOS", osVersion?: string(최대 20), appVersion?: string(최대 50), appBuild?: integer(0 이상)}` (`platform` 기본 `ANDROID`) → 204 | FCM 토큰 등록·갱신. `fcmToken`이 비었으면 400 `VALIDATION_FAILED`(`fcmToken`, `REQUIRED`), 255자를 넘으면 `TOO_LONG`, `platform`이 두 값이 아니면 `INVALID`. **기기 정보 (v0.22, D-182, FR-APP-03.AC2)**: `osVersion`(`devices.os_version`, Android는 API 레벨 문자열 예 `"34"`)이 20자 초과, `appVersion`(`devices.app_version`, versionName)이 50자 초과면 `TOO_LONG`, `appBuild`(`devices.app_build`)가 정수가 아니거나 0~2147483647 밖이면 `INVALID`(필드 이름은 요청 필드 그대로, 400 `VALIDATION_FAILED`). 이 세 필드는 모두 선택이고 **보낸 값만 저장하며 안 보낸 값은 null로 둔다**(이전 값을 유지하지 않고 등록 때마다 덮어쓴다, ERD DB-22). 앱은 공통 요청 헤더(1장)와 같은 값을 보낸다. 같은 토큰이면 멱등 upsert다. **앱 동작 (v0.12)**: 로그인 직후, 앱 실행 때, `onNewToken` 때 부르고 알림 권한과 관계없이 등록한다(데이터 메시지는 권한이 필요 없다). 실패하면 다음 실행에서 다시 보내고, 로그아웃되었거나 세션이 끊긴 상태에서는 보내지 않는다. 푸시 전송 때 무효 토큰 응답을 받으면 서버가 이 행을 지운다 (7장). 알림 권한 요청(Android 13 이상)은 앱 동작이라 API가 없고, 시점은 D-144다 (7장) | 로그인 | NFR-SYNC-01, FR-NOTI-01, FR-APP-03, D-182 |
+| PUT | /me/devices | `{fcmToken: string(최대 255), platform?: "ANDROID" \| "IOS", osVersion?: string(최대 20), appVersion?: string(최대 50), appBuild?: integer(0 이상)}` (`platform` 기본 `ANDROID`) → 204 | FCM 토큰 등록·갱신. `fcmToken`이 비었으면 400 `VALIDATION_FAILED`(`fcmToken`, `REQUIRED`), 255자를 넘으면 `TOO_LONG`, `platform`이 두 값이 아니면 `INVALID`. **기기 정보 (v0.22, D-182, FR-APP-03.AC2)**: `osVersion`(`devices.os_version`, Android는 API 레벨 문자열 예 `"34"`)이 20자 초과, `appVersion`(`devices.app_version`, versionName)이 50자 초과면 `TOO_LONG`, `appBuild`(`devices.app_build`)가 정수가 아니거나 0~2147483647 밖이면 `INVALID`(필드 이름은 요청 필드 그대로, 400 `VALIDATION_FAILED`). 이 세 필드는 모두 선택이고 **보낸 값만 저장하며 안 보낸 값은 null로 둔다**(이전 값을 유지하지 않고 등록 때마다 덮어쓴다, ERD DB-22). 앱은 공통 요청 헤더(1장)와 같은 값을 보낸다. 같은 토큰이면 멱등 upsert다. **iOS (v0.24, D-191)**: iOS 앱은 푸시가 없어 이 API를 부르지 않는다(기기 행이 없어 기기 정보도 저장되지 않는다). **앱 동작 (v0.12)**: 로그인 직후, 앱 실행 때, `onNewToken` 때 부르고 알림 권한과 관계없이 등록한다(데이터 메시지는 권한이 필요 없다). 실패하면 다음 실행에서 다시 보내고, 로그아웃되었거나 세션이 끊긴 상태에서는 보내지 않는다. 푸시 전송 때 무효 토큰 응답을 받으면 서버가 이 행을 지운다 (7장). 알림 권한 요청(Android 13 이상)은 앱 동작이라 API가 없고, 시점은 D-144다 (7장) | 로그인 | NFR-SYNC-01, FR-NOTI-01, FR-APP-03, D-182 |
 | GET | /me/notification-settings | → 200 `NotificationSettings` | 알림 설정 조회. 게스트를 포함한 로그인 사용자 모두 가능 (D-62) | 로그인 (게스트 포함) | FR-NOTI-02 |
 | PATCH | /me/notification-settings | `{eventReminder?, partnerCreated?, memoPinned?, anniversary?}` (boolean) → 200 `NotificationSettings` (전체 설정) | 알림 설정 변경. 부분 수정이고 없는 필드는 바꾸지 않는다. `null`을 보내면 400 `VALIDATION_FAILED`(해당 필드, `REQUIRED`, `PATCH /me`와 같음). 연결·해제 알림은 설정이 없다 (7장) | 로그인 (게스트 포함) | FR-NOTI-02, D-145 |
 
@@ -608,7 +610,7 @@ R-01~R-18은 활성 공간·작성자 같은 사용자 권한 규칙이고, R-19
 | `mode` | `"FORCE"` \| `"RECOMMEND"` | 필수 |
 | `platform` | `"ANDROID"` \| `"IOS"` | 필수 |
 | `build` | object | 필수. `op`: `EQ`·`LTE`·`GTE`(→ `value` 필수), `RANGE`(→ `min`·`max` 필수, `min` ≤ `max`, 양 끝 포함), `IN`(→ `values` 필수, 1~50개). 쓰지 않는 필드는 `null`. 값은 0 이상 정수(versionCode). 모양: `{"op": "RANGE", "value": null, "min": 5, "max": 9, "values": null}` |
-| `osVersion` | object \| null | `{"min": integer \| null, "max": integer \| null}`, 둘 중 하나 이상 정수, 양 끝 포함. Android는 API 레벨. `null`이면 OS 조건 없음 |
+| `osVersion` | object \| null | `{"min": integer \| null, "max": integer \| null}`, 둘 중 하나 이상 정수, 양 끝 포함. 규칙의 `platform`이 `ANDROID`면 API 레벨, `IOS`면 iOS 메이저 버전(D-194). `null`이면 OS 조건 없음 |
 | `title` | string \| null | 1~40자. `null`이면 이미지만 넣은 팝업 |
 | `body` | string \| null | 1~500자. `title`이 `null`이면 `null`이어야 한다 |
 | `image` | string \| null | `AppNotice.image`와 같은 규칙. `null`이면 앱은 `preset:update`를 쓴다 (FR-APP-02.AC7). 단 `title`이 `null`이면 `https://` 이미지가 필요하다 |
@@ -641,7 +643,7 @@ R-01~R-18은 활성 공간·작성자 같은 사용자 권한 규칙이고, R-19
 | --- | --- |
 | 플랫폼 | `rule.platform` = 요청의 `X-Platform`(앱의 플랫폼) |
 | 빌드 | 요청의 빌드 번호 `b`(`X-App-Build`)에 대해 `EQ`: `b = value`, `LTE`: `b <= value`, `GTE`: `b >= value`, `RANGE`: `min <= b <= max`, `IN`: `b`가 `values`에 있음 |
-| OS 버전 | `osVersion`이 `null`이면 통과. 있으면 요청의 OS 버전 `v`(`X-OS-Version`)에 대해 (`min`이 `null`이거나 `v >= min`) AND (`max`가 `null`이거나 `v <= max`). 서버에서 `X-OS-Version`이 없거나 틀리면 `osVersion`이 있는 규칙은 맞지 않는 것으로 보고 건너뛴다 |
+| OS 버전 | `osVersion`이 `null`이면 통과. 있으면 요청의 OS 버전 `v`(`X-OS-Version`, Android API 레벨·iOS 메이저 버전)에 대해 (`min`이 `null`이거나 `v >= min`) AND (`max`가 `null`이거나 `v <= max`). 서버에서 `X-OS-Version`이 없거나 틀리면 `osVersion`이 있는 규칙은 맞지 않는 것으로 보고 건너뛴다 |
 
 **Remote Config 값과 모양이 같다 (D-176, D-177)**: Remote Config 키 `app_notices`와 `app_update_rules`의 값은 JSON 문자열이고, 서버 조회 응답과 같은 모양 `{"items": [AppNotice, ...]}`, `{"items": [AppUpdateRule, ...]}`다. 그래서 앱은 두 곳의 값을 같은 코드로 읽고 판단한다. 다른 점은 서버의 `GET /app-notices`가 서버에서 "지금 유효함"으로 이미 거른 것만 주지만, Remote Config 값은 거르지 않은 목록이라 앱이 같은 식으로 기간을 판단한다는 것뿐이다. Remote Config 사용자 지정 신호(custom signal)와 콘솔 조건은 쓰지 않는다(규칙 판단은 앱과 서버가 한다).
 
@@ -871,7 +873,7 @@ R-01~R-18은 활성 공간·작성자 같은 사용자 권한 규칙이고, R-19
 
 **푸시 실패**: 푸시는 재시도하지 않는다(알림 목록에 남으므로). 무효 토큰 응답(`UNREGISTERED` 등)이면 그 `devices` 행을 삭제하고, 일시 오류는 무시하고 로그만 남긴다.
 
-알림 권한(Android 13 이상)은 앱 동작이라 API가 없다. 시점은 연결 완료 시트를 닫은 직후이고 일정 알림 설정·커플 연결·직접 기념일 저장이 공통 플래그 하나를 쓰며 거부 뒤 재요청·안내는 없다 (D-70, D-144).
+알림 권한(Android 13 이상)은 앱 동작이라 API가 없다. iOS 앱은 v0.24에서 푸시가 없어 알림 권한을 묻지 않는다 (D-191). 시점은 연결 완료 시트를 닫은 직후이고 일정 알림 설정·커플 연결·직접 기념일 저장이 공통 플래그 하나를 쓰며 거부 뒤 재요청·안내는 없다 (D-70, D-144).
 
 | 작업 | 주기 | 내용 | 관련 |
 | --- | --- | --- | --- |
