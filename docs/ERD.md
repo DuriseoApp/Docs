@@ -1,8 +1,8 @@
 # 둘이서 ERD (MVP v0.1)
 
-> 기준 문서: 둘이서 PRD v0.23 (`docs/PRD.md`)
+> 기준 문서: 둘이서 PRD v0.24 (`docs/PRD.md`)
 > 함께 보는 문서: `ERD.png` (한눈에 보기, 원본 `erd/erd.html`), `API.md` (권한 규칙, API, 흐름)
-> 작성일: 2026-10-17 (갱신: 2026-11-28)
+> 작성일: 2026-10-17 (갱신: 2026-12-12)
 
 이 문서는 둘이서 서버의 데이터 모델 단일 기준이다. PRD의 ID(FR, D, NFR, Q)를 그대로 참조하고, 이 문서에서 새로 정한 결정은 `DB-` 접두어를 쓴다. PRD와 충돌하면 PRD가 우선이다.
 
@@ -119,8 +119,8 @@
 | id | uuid | PK | |
 | user_id | uuid | not null, FK users ON DELETE CASCADE | |
 | fcm_token | varchar(255) | not null, UNIQUE | 같은 토큰이 다른 사용자로 들어오면 그 사용자로 옮긴다 |
-| platform | varchar(10) | not null, default `ANDROID` | 값은 `ANDROID`, `IOS`. iOS 대비 (PRD D-25). 요청의 값은 API에서 검사하고 DB CHECK는 두지 않는다 (1장 열거형 규칙의 예외) |
-| os_version | varchar(20) | null | OS 버전 문자열(Android는 API 레벨). `PUT /me/devices`의 `osVersion` (FR-APP-03, D-182, DB-22) |
+| platform | varchar(10) | not null, default `ANDROID` | 값은 `ANDROID`, `IOS`. iOS 앱은 v0.24에서 푸시가 없어 이 행을 만들지 않는다 (PRD D-191). 요청의 값은 API에서 검사하고 DB CHECK는 두지 않는다 (1장 열거형 규칙의 예외) |
+| os_version | varchar(20) | null | OS 버전 문자열(Android는 API 레벨, iOS는 메이저 버전, D-194). `PUT /me/devices`의 `osVersion` (FR-APP-03, D-182, DB-22) |
 | app_version | varchar(50) | null | 앱 versionName (예 `1.0.0`). `appVersion` |
 | app_build | integer | null | 앱 versionCode, 0 이상. `appBuild` |
 | updated_at | timestamptz | not null | |
@@ -381,7 +381,7 @@
 | build_value | integer | null | `EQ`, `LTE`, `GTE`일 때 |
 | build_min, build_max | integer | null | `RANGE`일 때(양 끝 포함, `min` ≤ `max`) |
 | build_values | integer[] | null | `IN`일 때 1~50개 |
-| os_min, os_max | integer | null | OS 조건(Android는 API 레벨, 양 끝 포함). 둘 다 null이면 OS 조건 없음 |
+| os_min, os_max | integer | null | OS 조건(`platform`이 `ANDROID`면 API 레벨, `IOS`면 iOS 메이저 버전(D-194), 양 끝 포함). 둘 다 null이면 OS 조건 없음 |
 | title | varchar(40) | null | 선택 (D-183) |
 | body | varchar(500) | null | 선택 (D-183) |
 | image | varchar(500) | null | `app_notices.image`와 같은 규칙. null이면 앱은 `preset:update` |
